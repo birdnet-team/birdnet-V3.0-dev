@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import csv
 import os
+import urllib.error
+import urllib.parse
 import urllib.request
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -29,11 +30,11 @@ MODEL_DIR = Path(os.environ.get("BIRDNET_MODEL_DIR", Path(__file__).resolve().pa
 DEFAULT_MODEL = MODEL_DIR / f"{MODEL_NAME}_FP16.onnx"
 DEFAULT_LABELS = MODEL_DIR / f"{MODEL_NAME}_Labels.csv"
 
-# The geomodel is one zip in the same Zenodo record; single files are extracted from it.
-GEO_NAME = "BirdNET+_Geomodel_V3.0.5_Global_14K"
-GEO_ZIP = f"{GEO_NAME}.zip"
+# The geomodel files are assets of a GitHub release of https://github.com/birdnet-team/geomodel.
+GEO_NAME = "BirdNET+_Geomodel_V4.0_Global_17K"
+GEO_URL = "https://github.com/birdnet-team/geomodel/releases/download/v4.0/{}"
 DEFAULT_GEO_MODEL = MODEL_DIR / f"{GEO_NAME}_FP16.onnx"
-DEFAULT_GEO_LABELS = MODEL_DIR / f"{GEO_NAME}_Labels.csv"
+DEFAULT_GEO_LABELS = MODEL_DIR / f"{GEO_NAME}_Labels.txt"
 
 
 def ensure_file(path: str | Path) -> Path:
@@ -43,23 +44,20 @@ def ensure_file(path: str | Path) -> Path:
         return path
     name = path.name
     tmp = path.with_suffix(path.suffix + ".part")
-    if name.startswith(GEO_NAME) and name != GEO_ZIP:
-        with zipfile.ZipFile(ensure_file(path.parent / GEO_ZIP)) as z:
-            try:
-                data = z.read(f"{GEO_NAME}/{name}")
-            except KeyError:
-                raise FileNotFoundError(path) from None
-        tmp.write_bytes(data)
-        tmp.replace(path)
-        return path
-    if not name.startswith(MODEL_NAME) and name != GEO_ZIP:
+    if name.startswith(GEO_NAME):
+        url = GEO_URL
+    elif name.startswith(MODEL_NAME):
+        url = MODEL_URL
+    else:
         raise FileNotFoundError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {name} ...")
     try:
-        urllib.request.urlretrieve(MODEL_URL.format(name), tmp)
-    except BaseException:  # also Ctrl+C: never leave a partial file behind
+        urllib.request.urlretrieve(url.format(urllib.parse.quote(name)), tmp)
+    except BaseException as e:  # also Ctrl+C: never leave a partial file behind
         tmp.unlink(missing_ok=True)
+        if isinstance(e, urllib.error.HTTPError) and e.code == 404:
+            raise FileNotFoundError(path) from None
         raise
     tmp.replace(path)
     return path
@@ -187,28 +185,37 @@ class Model:
 
 
 class GeoModel:
-    """BirdNET+ Geomodel: species occurrence probability for a location and week.
+    """BirdNET+ Geomodel: one score per species for a location and week.
 
-    See https://github.com/birdnet-team/geomodel. Weeks run from 1 to 48
-    (four per month); week 0 or ``None`` returns the maximum over the year.
-    Its labels share the ``birdnet_id`` column with the acoustic model's labels.
+    See https://github.com/birdnet-team/geomodel. The score follows how often a
+    species is encountered: common species are near 1, rare visitors near 0, and
+    0.1 is the recommended threshold. Weeks run from 1 to 48 (four per month);
+    week 0 or ``None`` returns the maximum over the year. The labels file has one
+    line per output (BirdNET ID, scientific name, common name, tab-separated);
+    the BirdNET ID joins to the ``birdnet_id`` column of the acoustic model's labels.
     """
 
     def __init__(self, path: str | Path = DEFAULT_GEO_MODEL, labels: str | Path = DEFAULT_GEO_LABELS):
         import onnxruntime as ort
 
         self._session = ort.InferenceSession(str(ensure_file(path)), providers=["CPUExecutionProvider"])
-        self.ids = [row["birdnet_id"] for row in load_labels(labels)]
+        with open(ensure_file(labels), encoding="utf-8") as f:
+            self.ids = [line.split("\t", 1)[0] for line in f.read().splitlines() if line]
+        n_out = self._session.get_outputs()[0].shape[-1]
+        if isinstance(n_out, int) and n_out != len(self.ids):
+            raise ValueError(f"{len(self.ids)} labels for {n_out} geomodel outputs: labels and model do not match")
 
     def predict(self, lat: float, lon: float, week: int | None = None) -> dict[str, float]:
-        """Return ``{BirdNET ID: probability}`` for all geomodel species."""
+        """Return ``{BirdNET ID: score}`` for all geomodel species."""
+        if week and not 1 <= week <= 48:
+            raise ValueError(f"week must be 1-48, or 0 for the whole year (got {week})")
         weeks = range(1, 49) if not week else [week]
         x = np.array([[lat, lon, w] for w in weeks], dtype=np.float32)
-        probs = self._session.run(None, {self._session.get_inputs()[0].name: x})[0].max(axis=0)
-        return dict(zip(self.ids, probs.tolist()))
+        scores = self._session.run(None, {self._session.get_inputs()[0].name: x})[0].max(axis=0)
+        return dict(zip(self.ids, scores.tolist()))
 
     def mask(
-        self, labels: list[dict[str, str]], lat: float, lon: float, week: int | None = None, threshold: float = 0.03
+        self, labels: list[dict[str, str]], lat: float, lon: float, week: int | None = None, threshold: float = 0.1
     ) -> np.ndarray:
         """Boolean mask over acoustic labels: True where the species is plausible.
 
@@ -216,5 +223,5 @@ class GeoModel:
         """
         if labels and "birdnet_id" not in labels[0]:
             raise ValueError("The geomodel filter needs labels with a 'birdnet_id' column")
-        probs = self.predict(lat, lon, week)
-        return np.array([probs.get(r["birdnet_id"], 1.0) >= threshold for r in labels])
+        scores = self.predict(lat, lon, week)
+        return np.array([scores.get(r["birdnet_id"], 1.0) >= threshold for r in labels])

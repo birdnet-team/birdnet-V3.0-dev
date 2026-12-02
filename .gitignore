@@ -1,4 +1,4 @@
-# Model files (downloaded from Zenodo)
+# Model files (downloaded on first use)
 models/
 *.onnx
 *.tflite

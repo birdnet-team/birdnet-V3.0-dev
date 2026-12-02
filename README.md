@@ -114,7 +114,7 @@ The scores are each task's headline metric (accuracy, macro-F1, mAP, or AUC), wh
 
 ## Models
 
-Download from [Zenodo](https://zenodo.org/records/24362980) (DOI [10.5281/zenodo.24362980](https://doi.org/10.5281/zenodo.24362980)). The record also holds the [Geomodel, the Taxonomy, and the BirdNET Live models](#other-files-in-the-record).
+Download from [Zenodo](https://zenodo.org/records/24362980) (DOI [10.5281/zenodo.24362980](https://doi.org/10.5281/zenodo.24362980)). The record also holds the [Taxonomy and the BirdNET Live models](#other-files-in-the-record). The [Geomodel](#geomodel) is released separately on GitHub.
 
 **Version 3.0.1 (November 19, 2026)** replaces the first release (3.0, November 13, 2026). Weights, classes, and labels are unchanged; all models were exported again with conversion fixes:
 
@@ -124,7 +124,7 @@ Download from [Zenodo](https://zenodo.org/records/24362980) (DOI [10.5281/zenodo
 - The spectrogram is computed without the STFT operator, so more runtimes can run the models.
 - The TF SavedModel raises an error for input shapes other than `[1, 96000]`.
 
-If you downloaded models before November 19, 2026, delete the `BirdNET+_V3.0_Global_12K_*` files in `models/` so the scripts fetch them again. The file names did not change, so existing files are not replaced. To check a file, compare its MD5 checksum with the one on the Zenodo page. The `BirdNET+_Geomodel_V3.0.4_*` files are no longer used and can be deleted too.
+If you downloaded models before November 19, 2026, delete the `BirdNET+_V3.0_Global_12K_*` files in `models/` so the scripts fetch them again. The file names did not change, so existing files are not replaced. To check a file, compare its MD5 checksum with the one on the Zenodo page. `BirdNET+_Geomodel_*` files other than V4.0 are not used and can be deleted too.
 
 ### Audio model
 
@@ -142,17 +142,25 @@ All files start with `BirdNET+_V3.0_Global_12K_` and share one labels file.
 | `_Labels.csv` / `_Labels.xlsx` | CSV / Excel | 8 / 5 MB | One row per model output, same order for all models |
 | `_Source_Checkpoint.zip` | TorchScript + ONNX | 837 MB | Research: unpruned model with all 16,852 training classes |
 
-The scripts in this repository download the FP16 ONNX model and labels to `models/` next to `birdnet_v3.py` on first use (set `BIRDNET_MODEL_DIR` to change the location). The Geomodel zip is downloaded the first time you filter by location.
+The scripts in this repository download the FP16 ONNX model and labels to `models/` next to `birdnet_v3.py` on first use (set `BIRDNET_MODEL_DIR` to change the location). The Geomodel is downloaded the first time you filter by location.
+
+### Geomodel
+
+The scripts use [Geomodel V4.0](https://github.com/birdnet-team/geomodel/releases/tag/v4.0), which is released in the [geomodel](https://github.com/birdnet-team/geomodel) repository. It takes a latitude, longitude, and week (1–48) and returns one score between 0 and 1 for each of 17,612 species of the BirdNET+ Taxonomy.
+
+- The score follows how often a species is encountered: common species are near 1, rare visitors near 0. The recommended threshold is 0.1, which is the default here.
+- The labels file has one line per output: BirdNET ID, scientific name, and common name, separated by tabs. Join Geomodel and audio model results on the BirdNET ID.
+- All files start with `BirdNET+_Geomodel_V4.0_Global_17K_`. The scripts download `_FP16.onnx` (19 MB) and `_Labels.txt`. The release also has FP32 and INT8 ONNX, LiteRT, TorchScript, TF SavedModel, Core ML, the PyTorch checkpoint, and SHA-256 checksums.
+- The model has no whole-year input. For a whole-year list, run all 48 weeks and take the maximum per species, as `birdnet_v3.py` does for week 0.
+- The release carries its own model license and acceptable use policy.
 
 ### Other files in the record
 
 | File | Size | Contents |
 |---|---:|---|
-| `BirdNET+_Geomodel_V3.0.5_Global_14K.zip` | 111 MB | [Geomodel](https://github.com/birdnet-team/geomodel): occurrence probability per species for a latitude, longitude, and week (1–48). TorchScript, ONNX, LiteRT, TF SavedModel, Core ML, and the PyTorch checkpoint, plus labels |
 | `BirdNET+_Taxonomy_v0.5-Nov2026.zip` | 70 MB | [BirdNET+ Taxonomy](https://birdnet.cornell.edu/taxonomy/) as CSV and JSON: 18,093 records with BirdNET IDs, names in 36 languages, and iNaturalist, eBird, and GBIF IDs |
 | `BirdNET+_V3.0_Global_10K_BNL.zip` | 70 MB | The two models the [BirdNET Live](https://github.com/birdnet-team/birdnet-live-app) app runs on-device, with one shared labels file and a README |
 
-- **Geomodel V3.0.5** has the trained weights of Geomodel V3.0.4. Its classes were reduced to the 14,057 that are in the BirdNET+ Taxonomy, and its labels carry BirdNET IDs, so its output joins to the audio model's labels on `birdnet_id`. The TorchScript Geomodel returns logits (apply a sigmoid); the other formats return probabilities.
 - **BirdNET Live models** are both FP16 ONNX: an audio model with 10,064 classes (68 MB, one classifier head, like `_FP16_pruned.onnx`) and a Geomodel for the same 10,048 species (7 MB). The audio model keeps a species only if the Geomodel can predict it somewhere in the world. The labels file has a `geo_ix` column with each species' index in the Geomodel output. Use them when you want one small, matched pair of models; the README in the zip has a code example.
 
 ## Usage
@@ -173,6 +181,7 @@ python analyze.py recordings/ --embeddings embeddings.npz        # also save 128
 | `--min-conf` | 0.25 | Minimum score to report |
 | `--chunk` / `--overlap` | 3.0 / 0.0 | Chunk length and overlap in seconds |
 | `--lat`, `--lon`, `--week` | off | Geomodel species filter; week 1–48 (four per month), 0 = whole year |
+| `--geo-threshold` | 0.1 | Minimum Geomodel score for a species to pass the filter |
 | `--species` | off | Text file with scientific names to keep, one per line |
 | `--groups` | all | Taxon groups to keep, e.g. `Aves Amphibia Insecta` |
 | `--lang` | en | Common name language: `de`, `fr`, `es_MX`, `ja`, `zh`, ... (36 total) |
@@ -257,7 +266,7 @@ scores[:, ~mask] = 0
 
 ### Practical tips
 
-- **Filter by location.** The [Geomodel](https://github.com/birdnet-team/geomodel) removes species that are unlikely at a given place and time, a simple way to reduce false positives. It covers 10,926 of the 11,725 classes; uncovered classes (including all non-animal classes) are never filtered.
+- **Filter by location.** The [Geomodel](https://github.com/birdnet-team/geomodel) removes species that are unlikely at a given place and time, a simple way to reduce false positives. It covers 11,655 of the 11,725 classes; uncovered classes (including all non-animal classes) are never filtered.
 - **Overlap chunks** (e.g., `--overlap 1.5`) to catch calls that straddle chunk boundaries, at the cost of more compute.
 - **Pool over time** for presence/absence per file or day: the maximum score per species over all chunks is a simple, effective summary.
 - **Report the model file and precision** with your results so they stay reproducible.
@@ -274,7 +283,7 @@ scores[:, ~mask] = 0
 |---|---|
 | [birdnet](https://github.com/birdnet-team/birdnet) | Python package: `pip install birdnet`, then `birdnet.load("acoustic", "3.0", "onnx").predict("audio.wav")` |
 | [BirdNET-Analyzer](https://github.com/birdnet-team/BirdNET-Analyzer) | GUI and CLI for batch analysis, review, and custom classifier training |
-| [Geomodel](https://github.com/birdnet-team/geomodel) | Species occurrence by location and week (14,057 species in V3.0.5) to filter detections |
+| [Geomodel](https://github.com/birdnet-team/geomodel) | Species occurrence by location and week (17,612 species in V4.0) to filter detections |
 | [BirdNET+ Taxonomy](https://github.com/birdnet-team/birdnet-taxonomy) | Species IDs, localized names, and metadata ([browse](https://birdnet.cornell.edu/taxonomy/)) |
 | [BirdNET Live](https://github.com/birdnet-team/birdnet-live-app) | Mobile app that runs BirdNET+ V3.0 on-device |
 | [BirdBox](https://github.com/birdnet-team/BirdBox) | Bird call detection in time and frequency with an object detection model ([demo](https://birdnet-team.github.io/BirdBox/demo/)) |
