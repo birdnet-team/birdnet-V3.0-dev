@@ -40,8 +40,15 @@ def main() -> None:
     ap.add_argument("--groups", nargs="+", help="Keep only these taxon groups, e.g. Aves Amphibia")
     ap.add_argument("--lat", type=float, help="Latitude for the Geomodel species filter")
     ap.add_argument("--lon", type=float, help="Longitude for the Geomodel species filter")
-    ap.add_argument("--week", type=int, default=0, help="Week 1-48 for the Geomodel filter (0 = whole year)")
-    ap.add_argument("--geo-threshold", type=float, default=0.03, help="Geomodel occurrence threshold (default: 0.03)")
+    ap.add_argument(
+        "--week",
+        type=int,
+        default=0,
+        choices=range(49),
+        metavar="WEEK",
+        help="Week 1-48 for the Geomodel filter (0 = whole year)",
+    )
+    ap.add_argument("--geo-threshold", type=float, default=0.1, help="Geomodel score threshold (default: 0.1)")
     ap.add_argument("--embeddings", help="Also save per-chunk embeddings to this .npz file")
     ap.add_argument("--batch-size", type=int, default=16, help="Chunks per inference batch (default: 16)")
     ap.add_argument("--threads", type=int, help="CPU threads (default: all)")
